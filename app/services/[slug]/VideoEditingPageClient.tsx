@@ -1,8 +1,8 @@
 'use client';
 
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, useCallback, useSyncExternalStore } from 'react';
 import { motion, useInView, useSpring, useMotionValue } from 'framer-motion';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Volume2, VolumeX, Play } from 'lucide-react';
 import { openCalendlyPopup } from '@/components/ui/CalendlyWidgets';
 import ContactFormCard from '@/components/forms/ContactFormCard';
 
@@ -17,13 +17,50 @@ const stats = [
   { icon: '🤝', end: 100, suffix: '+', label: 'HAPPY CLIENTS' },
 ];
 
-const showreels = [
+type ReelCategory = 'automobiles' | 'real-estate' | 'cafe';
+
+interface Mp4ReelItem {
+  id: string;
+  title: string;
+  url: string;
+}
+
+const REEL_CATEGORIES: { id: ReelCategory; label: string }[] = [
+  { id: 'automobiles', label: 'AUTOMOBILES' },
+  { id: 'real-estate', label: 'REAL ESTATE' },
+  { id: 'cafe', label: 'CAFE' },
+];
+
+const automobileShowreels = [
   'https://player.vimeo.com/video/1202255133?autoplay=1&muted=1&loop=1&background=1',
   'https://player.vimeo.com/video/1202272304?autoplay=1&muted=1&loop=1&background=1',
   'https://player.vimeo.com/video/1202255134?autoplay=1&muted=1&loop=1&background=1',
-  'https://player.vimeo.com/video/1202283220?autoplay=1&muted=1&loop=1&background=1',
-  'https://player.vimeo.com/video/1202257176?autoplay=1&muted=1&loop=1&background=1',
-  'https://player.vimeo.com/video/1202255132?autoplay=1&muted=1&loop=1&background=1',
+];
+
+const realEstateShowreels: Mp4ReelItem[] = [
+  {
+    id: 'real-estate-1',
+    title: 'Project 1',
+    url: 'https://pub-c1c9b60ac20f40f8b05700afec1a263d.r2.dev/2026_12_08_16_01_IMG_1769.MP4',
+  },
+  {
+    id: 'real-estate-2',
+    title: 'Project 2',
+    url: 'https://pub-c1c9b60ac20f40f8b05700afec1a263d.r2.dev/2026_12_08_15_53_IMG_1768.MP4',
+  },
+];
+
+const cafeShowreels: Mp4ReelItem[] = [
+  {
+    id: 'cafe-1',
+    title: 'Cafe 1',
+    url: 'https://pub-c1c9b60ac20f40f8b05700afec1a263d.r2.dev/Cafe%201.MP4',
+  },
+  {
+    id: 'cafe-2',
+    title: 'Cafe 2',
+    url: 'https://pub-c1c9b60ac20f40f8b05700afec1a263d.r2.dev/Cafe%202.MP4',
+  },
 ];
 
 const services = [
@@ -127,28 +164,72 @@ function AnimatedCounter({
 }
 
 /* ════════════════════════════════════════════════════════════════════════
- *  REEL CARD COMPONENT (WITH UNMUTE)
+ *  REDUCED MOTION HOOK
  * ════════════════════════════════════════════════════════════════════════ */
 
-function ReelCard({ url, index }: { url: string; index: number }) {
-  const [isMuted, setIsMuted] = useState(true);
+function subscribeReducedMotion(callback: () => void) {
+  const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  mediaQuery.addEventListener('change', callback);
+  return () => mediaQuery.removeEventListener('change', callback);
+}
+
+function getReducedMotionSnapshot() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function getReducedMotionServerSnapshot() {
+  return false;
+}
+
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot
+  );
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ *  VIMEO REEL CARD COMPONENT (WITH EXCLUSIVE UNMUTE)
+ * ════════════════════════════════════════════════════════════════════════ */
+
+function ReelCard({
+  url,
+  index,
+  isMuted,
+  onToggleMute,
+  prefersReducedMotion,
+}: {
+  url: string;
+  index: number;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  prefersReducedMotion: boolean;
+}) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const toggleMute = (e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    if (iframeRef.current && iframeRef.current.contentWindow) {
-      const newMutedState = !isMuted;
-      // Use native postMessage to set volume since iframe is cross-origin
+  useEffect(() => {
+    if (iframeRef.current?.contentWindow) {
       iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({ method: 'setVolume', value: newMutedState ? 0 : 1 }),
+        JSON.stringify({ method: 'setVolume', value: isMuted ? 0 : 1 }),
         '*'
       );
-      setIsMuted(newMutedState);
     }
+  }, [isMuted]);
+
+  const handleToggle = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    onToggleMute();
   };
 
   // background=1 forces permanent mute. Convert to standard hidden controls payload.
-  const src = url.replace('background=1', 'controls=0&title=0&byline=0&portrait=0&muted=1&autopause=0');
+  let src = url.replace(
+    'background=1',
+    'controls=0&title=0&byline=0&portrait=0&muted=1&autopause=0'
+  );
+  if (prefersReducedMotion) {
+    src = src.replace('autoplay=1', 'autoplay=0');
+  }
 
   return (
     <motion.div
@@ -161,7 +242,7 @@ function ReelCard({ url, index }: { url: string; index: number }) {
       {/* Invisible overlay to capture clicks and prevent Vimeo stealing them */}
       <div
         className="absolute inset-0 z-10 cursor-pointer"
-        onClick={toggleMute}
+        onClick={handleToggle}
       />
       <iframe
         ref={iframeRef}
@@ -178,9 +259,187 @@ function ReelCard({ url, index }: { url: string; index: number }) {
 
       {/* Floating Unmute Toggle Button */}
       <button
-        onClick={toggleMute}
-        className="absolute bottom-4 right-4 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white hover:bg-black/80 transition-all opacity-0 group-hover:opacity-100 sm:opacity-100"
-        aria-label={isMuted ? "Unmute video" : "Mute video"}
+        type="button"
+        onClick={handleToggle}
+        className="absolute bottom-4 right-4 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white hover:bg-black/80 transition-all opacity-0 group-hover:opacity-100 sm:opacity-100 cursor-pointer"
+        aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+      >
+        {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+      </button>
+    </motion.div>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ *  MP4 REEL CARD COMPONENT (LAZY-LOADED, VIEWPORT-AWARE, EXCLUSIVE AUDIO)
+ * ════════════════════════════════════════════════════════════════════════ */
+
+function Mp4ReelCard({
+  item,
+  index,
+  isMuted,
+  onToggleMute,
+  onForceMute,
+  prefersReducedMotion,
+}: {
+  item: Mp4ReelItem;
+  index: number;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onForceMute: () => void;
+  prefersReducedMotion: boolean;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const isMutedRef = useRef(isMuted);
+
+  const [shouldLoadSrc, setShouldLoadSrc] = useState(false);
+  const [isInViewport, setIsInViewport] = useState(false);
+  const [isReady, setIsReady] = useState(false);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+    }
+  }, [isMuted]);
+
+  // 1. Lazy-load the video src using IntersectionObserver (rootMargin: "200px 0px")
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || shouldLoadSrc) return;
+
+    const loadObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setShouldLoadSrc(true);
+            loadObserver.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+
+    loadObserver.observe(card);
+    return () => loadObserver.disconnect();
+  }, [shouldLoadSrc]);
+
+  // 2. Play when >= 50% visible, pause immediately when scrolled out of view
+  useEffect(() => {
+    const card = cardRef.current;
+    const video = videoRef.current;
+    if (!card) return;
+
+    const playObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const visibleEnough = entry.isIntersecting && entry.intersectionRatio >= 0.5;
+          setIsInViewport(visibleEnough);
+          if (!visibleEnough && video) {
+            video.pause();
+          }
+        }
+      },
+      { threshold: 0.5 }
+    );
+
+    playObserver.observe(card);
+    return () => {
+      playObserver.disconnect();
+      video?.pause();
+    };
+  }, []);
+
+  // 3. Autoplay when >= 50% visible, src loaded, and reduced motion is not enabled
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !shouldLoadSrc) return;
+
+    if (isInViewport && !prefersReducedMotion) {
+      video.muted = isMutedRef.current;
+      const playPromise = video.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {
+          if (!video.muted) {
+            video.muted = true;
+            onForceMute();
+            video.play().catch(() => {});
+          }
+        });
+      }
+    } else {
+      video.pause();
+    }
+  }, [isInViewport, shouldLoadSrc, prefersReducedMotion, onForceMute]);
+
+  const handleToggle = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const nextMuted = !isMuted;
+    onToggleMute();
+
+    const video = videoRef.current;
+    if (video) {
+      video.muted = nextMuted;
+      if (!shouldLoadSrc) {
+        setShouldLoadSrc(true);
+      } else if (video.paused && !nextMuted) {
+        video.play().catch(() => {});
+      }
+    }
+  };
+
+  return (
+    <motion.div
+      ref={cardRef}
+      initial={{ opacity: 0, y: 30 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-50px' }}
+      transition={{ duration: 0.5, delay: index * 0.08 }}
+      onClick={handleToggle}
+      className="m-reel-card group aspect-[9/16] cursor-pointer"
+    >
+      {/* Subtle buffering/paused placeholder until first frame is ready (zero layout shift) */}
+      {!isReady && (
+        <div className="absolute inset-0 z-0 flex items-center justify-center bg-[#0A0F1E] pointer-events-none">
+          {prefersReducedMotion ? (
+            <div className="w-12 h-12 rounded-full bg-white/5 border border-[#00F5D4]/30 flex items-center justify-center text-[#00F5D4]">
+              <Play size={20} className="ml-0.5" />
+            </div>
+          ) : shouldLoadSrc ? (
+            <div className="w-8 h-8 rounded-full border-2 border-[#00F5D4]/30 border-t-[#00F5D4] animate-spin" />
+          ) : null}
+        </div>
+      )}
+
+      <video
+        ref={videoRef}
+        src={shouldLoadSrc ? item.url : undefined}
+        muted={isMuted}
+        loop
+        playsInline
+        preload="none"
+        aria-label={item.title}
+        onLoadedData={() => setIsReady(true)}
+        onCanPlay={() => setIsReady(true)}
+        className="w-full h-full object-cover aspect-[9/16] block"
+      />
+
+      {/* Bottom gradient & project title */}
+      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none z-10" />
+      <div className="absolute bottom-4 left-4 z-20 pointer-events-none">
+        <span className="text-[14px] font-bold tracking-wide text-white drop-shadow">
+          {item.title}
+        </span>
+      </div>
+
+      {/* Floating Mute / Unmute Toggle Button */}
+      <button
+        type="button"
+        onClick={handleToggle}
+        className="absolute bottom-4 right-4 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white hover:bg-black/80 transition-all cursor-pointer"
+        aria-label={isMuted ? `Unmute ${item.title}` : `Mute ${item.title}`}
       >
         {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
@@ -198,6 +457,36 @@ export default function VideoEditingPageClient() {
 
   const skillsRef = useRef<HTMLDivElement>(null);
   const skillsInView = useInView(skillsRef, { once: true, margin: '-80px' });
+
+  const [activeCategory, setActiveCategory] = useState<ReelCategory>('automobiles');
+  const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  const handleCategoryChange = (category: ReelCategory) => {
+    setActiveCategory(category);
+    setActiveAudioId(null);
+  };
+
+  const handleToggleMute = useCallback((id: string) => {
+    setActiveAudioId((prev) => (prev === id ? null : id));
+  }, []);
+
+  const handleForceMute = useCallback((id: string) => {
+    setActiveAudioId((prev) => (prev === id ? null : prev));
+  }, []);
+
+  const subtitleByCategory: Record<ReelCategory, string> = {
+    automobiles: '3 curated reels · Cinematic editing, color grading & motion · Auto-playing',
+    'real-estate': '2 curated reels · Architectural walkthroughs & luxury showcases · Auto-playing',
+    cafe: '2 curated reels · Cafe ambiance, latte art & brand storytelling · Auto-playing',
+  };
+
+  const activeMp4Reels =
+    activeCategory === 'real-estate'
+      ? realEstateShowreels
+      : activeCategory === 'cafe'
+        ? cafeShowreels
+        : null;
 
   return (
     <div style={{ background: 'var(--m-bg)' }}>
@@ -362,17 +651,77 @@ export default function VideoEditingPageClient() {
               viewport={{ once: true }}
               transition={{ delay: 0.2 }}
               style={{ color: 'var(--m-text-secondary)' }}
-              className="max-w-lg mx-auto text-[15px]"
+              className="max-w-lg mx-auto text-[15px] mb-8"
             >
-              6 curated reels · Cinematic editing, color grading &amp; motion · Auto-playing
+              {subtitleByCategory[activeCategory]}
             </motion.p>
+
+            {/* Category Filter Buttons */}
+            <div
+              role="tablist"
+              aria-label="Video portfolio categories"
+              className="inline-flex flex-wrap items-center justify-center gap-3"
+            >
+              {REEL_CATEGORIES.map((category) => {
+                const isActive = activeCategory === category.id;
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleCategoryChange(category.id)}
+                    className={`px-6 py-2.5 rounded-full text-[12px] sm:text-[13px] font-bold uppercase tracking-widest transition-all duration-300 cursor-pointer ${
+                      isActive
+                        ? 'text-[#050810] shadow-[0_6px_24px_rgba(0,245,212,0.3)]'
+                        : 'text-[#94A3B8] hover:text-white border border-white/10 hover:border-[#00F5D4]/40 bg-white/[0.03]'
+                    }`}
+                    style={
+                      isActive
+                        ? { background: 'linear-gradient(135deg, var(--m-cyan), #06B6D4)' }
+                        : undefined
+                    }
+                  >
+                    {category.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="reels-grid">
-            {showreels.map((url, i) => (
-              <ReelCard key={url} url={url} index={i} />
-            ))}
-          </div>
+          {activeCategory === 'automobiles' && (
+            <div className="reels-grid">
+              {automobileShowreels.map((url, i) => {
+                const reelId = `auto-${i}`;
+                return (
+                  <ReelCard
+                    key={url}
+                    url={url}
+                    index={i}
+                    isMuted={activeAudioId !== reelId}
+                    onToggleMute={() => handleToggleMute(reelId)}
+                    prefersReducedMotion={prefersReducedMotion}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {activeMp4Reels && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-4xl mx-auto">
+              {activeMp4Reels.map((item, i) => (
+                <Mp4ReelCard
+                  key={item.id}
+                  item={item}
+                  index={i}
+                  isMuted={activeAudioId !== item.id}
+                  onToggleMute={() => handleToggleMute(item.id)}
+                  onForceMute={() => handleForceMute(item.id)}
+                  prefersReducedMotion={prefersReducedMotion}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
